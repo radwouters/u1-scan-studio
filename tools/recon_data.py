@@ -177,13 +177,14 @@ def prepare(root, out, budget=150e6, seed=0, frame_step=1):
     try:
         import torch as _t; Prg = _t.from_numpy(Pr.astype(np.float32)).to("cuda") if _t.cuda.is_available() else None
     except Exception: Prg = None
+    from gpu import mm
     def one(fi):
         fr = F[fi]; img = cv2.imread(fr["path"]); s = st[fr["k"]]
         if img is None: return fi, None
         rng_f = np.random.default_rng([seed, fi])
         Minv = np.linalg.inv(np.r_[fr["M"], [[0, 0, 0, 1]]])[:3]
         if Prg is not None:
-            A = _t.tensor(Minv, dtype=_t.float32, device="cuda"); uu_, dd_ = cam.project_torch(par, Prg @ A[:, :3].T + A[:, 3])
+            A = _t.tensor(Minv, dtype=_t.float32, device="cuda"); uu_, dd_ = cam.project_torch(par, mm(Prg, A[:, :3].T) + A[:, 3])
             ui = _t.round(uu_).long(); okg = (dd_ > 0) & (ui[:, 0] >= 0) & (ui[:, 0] < cam.W) & (ui[:, 1] >= 0) & (ui[:, 1] < cam.H)
             uo = ui[okg].cpu().numpy()
         else:

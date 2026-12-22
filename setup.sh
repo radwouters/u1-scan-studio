@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # U1 Scan Studio setup (Linux): a private Python 3.10 environment in .venv (uv, no system Python needed), the
-# packages, optionally the model-building packages (NVIDIA graphics card), and an application-menu entry.
-#   ./setup.sh [--gpu auto|yes|no] [--no-shortcut]
+# packages, optionally the model-building packages (NVIDIA or AMD graphics card), and an application-menu entry.
+#   ./setup.sh [--gpu auto|yes|no] [--no-shortcut]   (AMD card: about 6 GB download, 16 GB on disk)
 # Run again any time: it only adds what is missing. Needs x86_64 and glibc 2.35+ (Ubuntu 22.04, Debian 12, Fedora 36).
 set -euo pipefail
 APP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -58,18 +58,35 @@ else
   echo "ok"
 fi
 
-# 4. model building: NVIDIA graphics card only
+# 4. model building: NVIDIA (CUDA) or AMD (ROCm, experimental) graphics card
 has_nvidia=0; command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1 && has_nvidia=1
-if [ "$GPU" = auto ]; then GPU=$([ $has_nvidia = 1 ] && echo yes || echo no); fi
-if [ "$GPU" = yes ] && [ $has_nvidia = 0 ]; then
-  echo "No NVIDIA driver found (nvidia-smi): skipping model building. Scans can be exported and built on another PC."; GPU=no
+# AMD: the chips the ROCm build of PyTorch has code for (torch.cuda.get_arch_list()), as the kernel names them (gfx1201 = 120001)
+has_amd=0
+for f in /sys/class/kfd/kfd/topology/nodes/*/properties; do
+  [ -r "$f" ] || continue
+  case "$(awk '$1 == "gfx_target_version" {print $2}' "$f" 2>/dev/null)" in
+    90000|90006|90008|90010|90402|90500|100300|110000|110001|110002|110003|110500|110501|120000|120001) has_amd=1 ;;
+  esac
+done
+if [ "$GPU" = auto ]; then GPU=$([ $has_nvidia = 1 ] || [ $has_amd = 1 ] && echo yes || echo no); fi
+if [ "$GPU" = yes ] && [ $has_nvidia = 0 ] && [ $has_amd = 0 ]; then
+  echo "No NVIDIA driver (nvidia-smi) and no supported AMD card found: skipping model building. Scans can be exported and built on another PC."; GPU=no
 fi
-if [ "$GPU" = yes ]; then
+if [ "$GPU" = yes ] && [ $has_nvidia = 1 ]; then
   step "Model building (PyTorch with CUDA, about 3 GB)"
   "$UV" pip install --python "$PY" --index-strategy unsafe-best-match -r requirements-gpu.txt
   "$PY" -c "import torch; print('CUDA:', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')"
+elif [ "$GPU" = yes ]; then
+  step "Model building for AMD, experimental (PyTorch with ROCm, about 6 GB download, 16 GB on disk)"
+  "$UV" pip install --python "$PY" --index-strategy unsafe-best-match -r requirements-gpu-amd.txt
+  if [ ! -r /dev/kfd ] || [ ! -w /dev/kfd ]; then
+    echo "This user has no access to the graphics card. Run:  sudo usermod -aG render,video $USER   then log out and in again."
+  else
+    "$PY" tools/gpu.py || echo "The graphics card check failed (see above): scans work, but build the models on another PC."
+  fi
+  command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1 || echo "No C compiler found: builds work but are slower. Install gcc to speed them up."
 else
-  echo "Model building not installed: this PC scans; export scans to build them on a PC with an NVIDIA card."
+  echo "Model building not installed: this PC scans; export scans to build them on a PC with an NVIDIA card (or AMD on Linux)."
 fi
 
 # 5. application menu entry

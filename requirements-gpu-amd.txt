@@ -1,0 +1,4 @@
+# Building the 3D model on an AMD graphics card (ROCm), Linux only. About 6 GB download, 16 GB on disk.
+# The wheels bring their own ROCm libraries and triton-rocm; torch.compile also needs gcc or clang (without: slower).
+--extra-index-url https://download.pytorch.org/whl/rocm7.2
+torch==2.14.0+rocm7.2

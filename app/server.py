@@ -1277,7 +1277,7 @@ def model_folder(name):
         json.dump(key, open(mark, "w"))
     return md
 
-# ------------------------------------------------------------------ building needs an NVIDIA GPU (2026-11-23)
+# ------------------------------------------------------------------ building needs an NVIDIA GPU (2026-11-23), or on Linux an AMD one (ROCm)
 # user: on PCs without one, "scan only, build elsewhere": scans work anywhere; Build checks the GPU first, and a scan
 # can be exported (station build on the CPU + zip, tools/export_scan.py) and imported on a PC that has one.
 GPU = dict(checked=False, ok=False, name="", why="checking")
@@ -1286,18 +1286,20 @@ def recon_python():
     return p if os.path.exists(p) else PY
 def gpu_check():
     if os.environ.get("U1_TEST_NO_GPU"):   # tests: the no-GPU path on a PC that has one
-        GPU.update(ok=False, why="no NVIDIA graphics card with CUDA found", checked=True); return
+        GPU.update(ok=False, why="no supported graphics card found", checked=True); return
     try:
-        r = subprocess.run([recon_python(), "-c", "import torch\nok = torch.cuda.is_available()\nprint('GPU', torch.cuda.get_device_name(0) if ok else '-')\nimport skimage, trimesh, pymeshlab\nprint('LIBS ok')\nimport triton\nprint('TRITON ok')"],
+        r = subprocess.run([recon_python(), "-c", "import torch\nok = torch.cuda.is_available()\nprint('GPU', torch.cuda.get_device_name(0) if ok else '-')\nimport skimage, trimesh, pymeshlab\nprint('LIBS ok')\nimport sys; sys.path.insert(0, sys.argv[1]); import gpu\nif ok: gpu.check()\nif gpu.can_compile(): print('TRITON ok')", os.path.join(ROOT, "tools")],
                            capture_output=True, text=True, timeout=180, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         out = r.stdout + r.stderr; name = next((l[4:].strip() for l in out.splitlines() if l.startswith("GPU ")), "")
-        if "No module named 'torch'" in out:   # no PyTorch: no NVIDIA card, or installed without model building
-            nv = shutil.which("nvidia-smi") or os.path.exists(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvidia-smi.exe"))
+        if "No module named 'torch'" in out:   # no PyTorch: no supported card, or installed without model building
+            nv = shutil.which("nvidia-smi") or os.path.exists(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvidia-smi.exe")) or os.path.exists("/dev/kfd")
             GPU.update(ok=False, why=("model building is not installed on this PC: Start menu > U1 Scan Studio > Repair or add model building" if os.name == "nt"
                                       else "model building is not installed on this PC: run ./setup.sh --gpu yes in the app folder") if nv
-                       else "no NVIDIA graphics card found")
-        elif name in ("", "-"): GPU.update(ok=False, why="no NVIDIA graphics card with CUDA found")
+                       else "no supported graphics card found")
+        elif name in ("", "-"): GPU.update(ok=False, why="this user has no access to the AMD graphics card: sudo usermod -aG render,video $USER, then log in again"
+                                            if os.path.exists("/dev/kfd") and not os.access("/dev/kfd", os.R_OK | os.W_OK) else "no supported graphics card found")
         elif "LIBS ok" not in out: GPU.update(ok=False, name=name, why="model-building components incomplete: " + (out.strip().splitlines() or ["?"])[-1][:160])
+        elif "computes wrong results" in out: GPU.update(ok=False, name=name, why="the check of this AMD graphics card failed: it computes wrong results")
         else: GPU.update(ok=True, name=name, why="", slow="TRITON ok" not in out)   # no triton: eager PyTorch (surface_recon), ~6x slower
     except Exception as e: GPU.update(ok=False, why=f"check failed: {str(e)[:120]}")
     GPU["checked"] = True
@@ -1380,7 +1382,7 @@ async def job_start(req: Request):
     elif kind == "process":
         if not os.path.isdir(root): raise HTTPException(404, "no such scan")
         if GPU["checked"] and not GPU["ok"]:
-            raise HTTPException(409, f"Building the 3D model needs an NVIDIA graphics card ({GPU['why']}). Export the scan and build it on a PC that has one.")
+            raise HTTPException(409, f"Building the 3D model needs an NVIDIA graphics card, or on Linux an AMD one ({GPU['why']}). Export the scan and build it on a PC that has one.")
         det = o.get("detail") or "standard"   # processing preset (process_scan.py DETAIL)
         if det not in ("quick", "standard", "fine"): raise HTTPException(400, "detail: quick, standard or fine")
         cmd, env = process_cmd(root, det, o)

@@ -173,7 +173,7 @@ def main():
     try:
         import torch; GPU = torch.cuda.is_available() and "--cpu" not in a
     except ImportError: GPU = False
-    if GPU: X0g = torch.from_numpy(X0.astype(np.float32)).to("cuda")
+    if GPU: import gpu; gpu.check(); X0g = torch.from_numpy(X0.astype(np.float32)).to("cuda")
     from concurrent.futures import ThreadPoolExecutor; POOL = ThreadPoolExecutor(8)
     import hashlib; cache_ok = "--no-cache" not in a; chain = ""
     stride = int(arg(a, "--stride", 2))  # every 2nd 1-mm sweep frame: neighbours differ by ~1 px (half the carve time)
@@ -206,7 +206,7 @@ def main():
             # carve took 29 min for 12 stations), silhouettes computed in threads ahead of use; same rule and result
             Xs = X0g[torch.from_numpy(sel).to("cuda")]
             Rk = torch.tensor(s.R, dtype=torch.float32, device="cuda"); tk = torch.tensor(s.t, dtype=torch.float32, device="cuda")
-            Xk = (Xs - tk) @ Rk; del Xs; below = (Xk[:, 2] < -1.0).cpu().numpy()
+            Xk = gpu.mm(Xs - tk, Rk); del Xs; below = (Xk[:, 2] < -1.0).cpu().numpy()
             cf_ = torch.tensor(s.coef, dtype=torch.float32, device="cuda")
             Vb = torch.stack([Xk[:, 0], Xk[:, 1], Xk[:, 2] + Xk[:, 0] * cf_[0] + Xk[:, 1] * cf_[1] + cf_[2]], -1); del Xk
             mv = torch.tensor(s.mv, dtype=torch.float32, device="cuda")

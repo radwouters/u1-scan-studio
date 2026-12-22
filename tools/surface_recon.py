@@ -21,7 +21,8 @@ import os, sys, json, time, math
 import numpy as np, cv2, torch, torch.nn as nn, torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import cam
 from neus_recon import ray_box, neus_alpha, weights_from_alpha, skew_exp, par
-import recon_data
+import recon_data, gpu
+from gpu import mm, rows
 torch.backends.cuda.matmul.allow_tf32 = True; dev = "cuda"
 import torch._dynamo; torch._dynamo.config.cache_size_limit = 64
 SC = 50.0  # mm per normalised unit
@@ -57,7 +58,7 @@ class SDFNet(nn.Module):
         super().__init__(); s.register_buffer("lo", lo); s.register_buffer("hi", hi); s.enc = HashGrid()
         s.mlp = nn.Sequential(nn.Linear(3 + s.enc.out_dim, 64), nn.Softplus(beta=100), nn.Linear(64, 64), nn.Softplus(beta=100), nn.Linear(64, 16))
     def forward(s, x):
-        h = s.mlp(torch.cat([x, s.enc(((x - s.lo) / (s.hi - s.lo)).clamp(0, 1))], -1)); return h[:, :1], h[:, 1:]
+        h = rows(s.mlp, torch.cat([x, s.enc(((x - s.lo) / (s.hi - s.lo)).clamp(0, 1))], -1)); return h[:, :1], h[:, 1:]
 
 K6 = torch.tensor([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1.0]])
 def sdf_fd(fn, x, eps):
@@ -72,7 +73,7 @@ class ColorNet(nn.Module):
     def __init__(s, nst, emb=8):
         super().__init__(); s.emb = nn.Embedding(nst, emb); nn.init.zeros_(s.emb.weight)
         s.mlp = nn.Sequential(nn.Linear(3 + 3 + 3 + 3 + 3 + 15 + emb, 64), nn.ReLU(), nn.Linear(64, 64), nn.ReLU(), nn.Linear(64, 3))
-    def forward(s, x, n, v, nw, vw, f, e): return torch.sigmoid(s.mlp(torch.cat([x, n, v, nw, vw, f, e], -1)))
+    def forward(s, x, n, v, nw, vw, f, e): return torch.sigmoid(rows(s.mlp, torch.cat([x, n, v, nw, vw, f, e], -1)))
 
 class Recon:
     def __init__(s, data):
@@ -88,13 +89,13 @@ class Recon:
         s.Mr = M[:, :, :3]; s.Mt = (M[:, :, 3] - s.ctr) / SC; s.C = torch.tensor(data["C"], dtype=torch.float32, device=dev)
         s.fpg = torch.tensor(data["pg"], device=dev).long(); s.fag = torch.tensor(data["ag"], device=dev).long(); s.D = data["D"].to(dev)
         # 2026-11-23: without triton (or U1_NO_COMPILE=1) eager PyTorch: same result, ~6x slower
-        import importlib.util; comp = importlib.util.find_spec("triton") is not None and not os.environ.get("U1_NO_COMPILE")
+        comp = gpu.can_compile() and not os.environ.get("U1_NO_COMPILE")
         s.fnet = torch.compile(s.net) if comp else s.net; s.fcol = torch.compile(s.col) if comp else s.col; s.eps = 1.0 / SC
     def cell(s, n):  # finest active cell size (normalised units)
         return float((s.hi - s.lo).max()) / s.net.enc.res[n - 1]
     def rays(s, f, u, v):
-        dw = s.D[v.long() * cam.W + u.long()]; si = s.fpg[f]; Rf = skew_exp(s.pw)[si] @ s.Mr[f]  # chassis -> object (approx. rotation)
-        o = (skew_exp(s.pw)[si] @ ((s.Mr[f] @ s.C) / SC + s.Mt[f])[..., None])[..., 0] + s.pt[si]; d = (Rf @ dw[..., None])[..., 0]
+        dw = s.D[v.long() * cam.W + u.long()]; si = s.fpg[f]; Rf = mm(skew_exp(s.pw)[si], s.Mr[f])  # chassis -> object (approx. rotation)
+        o = mm(skew_exp(s.pw)[si], (mm(s.Mr[f], s.C) / SC + s.Mt[f])[..., None])[..., 0] + s.pt[si]; d = mm(Rf, dw[..., None])[..., 0]
         return o, F.normalize(d, dim=-1), s.fag[f], Rf, dw  # pose group used above; appearance group returned
     @torch.no_grad()
     def upsample(s, o, d, z, n_imp):
@@ -352,7 +353,7 @@ def render_views(mesh_path, out, nf=150000):
     cv2.imwrite(out, cv2.vconcat([cv2.hconcat(rows[i:i + 2]) for i in range(0, 6, 2)]))
 
 def main():
-    a = sys.argv; root = os.path.abspath(a[1]); od = os.path.join(root, arg(a, "--out", "neus2")); os.makedirs(od, exist_ok=True)
+    gpu.check(); a = sys.argv; root = os.path.abspath(a[1]); od = os.path.join(root, arg(a, "--out", "neus2")); os.makedirs(od, exist_ok=True)
     steps = arg(a, "--steps", "prep,train,eval,extract,texture,render").split(",")
     rep_p = os.path.join(od, "report.json"); rep = json.load(open(rep_p)) if os.path.exists(rep_p) else {}
     dp = os.path.join(od, "data.pt"); data = torch.load(dp, weights_only=False) if os.path.exists(dp) and "--reprep" not in a else None

@@ -8,7 +8,7 @@ No extra hardware: no motor, no electronics. Just the printer, two printed parts
 
 Windows 10/11, 64-bit, or Linux x86_64 (Ubuntu 22.04 or newer, Debian 12, Fedora 36 or similar).
 
-**Building the 3D model needs an NVIDIA graphics card** (CUDA; tested down to 4 GB).
+**Building the 3D model needs an NVIDIA graphics card** (CUDA; tested down to 4 GB), or on Linux an AMD one (ROCm; experimental).
 
 <p align="center">
   <img src="docs/media/scan_timelapse.gif" height="300" alt="The U1 camera's view during a scan, with the markers and the disc the app tracks in each photo">
@@ -104,8 +104,8 @@ the app measures the height before each scan and refuses objects that are too ta
 - **Printer:** Snapmaker U1, on the same network as the PC. Stock firmware or the extended (paxx12) firmware.
 - **Filament:** Black and white PLA for the turntable (about 245 g; other colors work, less reliably).
 - **PC for scanning:** Any Windows PC, or a Linux PC as above.
-- **PC for building the model:** An NVIDIA graphics card with CUDA (tested: RTX 3080 Ti 12 GB, RTX 3050 Mobile 4 GB). No NVIDIA card: scan on this PC, then **Export** the scan and build it on a PC that has one.
-- **Internet:** During setup only (about 150 MB, plus about 3 GB for model building).
+- **PC for building the model:** An NVIDIA graphics card with CUDA (tested: RTX 3080 Ti 12 GB, RTX 3050 Mobile 4 GB). On Linux also an AMD card supported by ROCm (experimental; tried on an RX 9070 XT 16 GB with a synthetic scan only). No such card: scan on this PC, then **Export** the scan and build it on a PC that has one.
+- **Internet:** During setup only (about 150 MB, plus about 3 GB for model building; AMD: about 6 GB, 16 GB on disk).
 
 ### Stock or extended firmware
 
@@ -137,7 +137,8 @@ setup.bat            (or: setup.bat -Gpu no   to skip model building)
 Start it from the Start menu, the desktop shortcut, or `U1 Scan Studio.bat`.
 
 **Linux:** unpack `U1ScanStudio-<version>-linux-x86_64.tar.gz` and run the installer. It needs no root. Model
-building is added when an NVIDIA driver is found (`--gpu no` skips it).
+building is added when an NVIDIA driver or a supported AMD card is found (`--gpu no` skips it). On AMD, install `gcc` too:
+without it builds are slower.
 ```
 tar -xzf U1ScanStudio-<version>-linux-x86_64.tar.gz
 cd u1-scan-studio-<version>
@@ -216,6 +217,8 @@ Use **Export** in a scan's page. It packs the scan, with its backgrounds, into a
 - **Build button says it needs an NVIDIA graphics card:** export the scan and build it elsewhere. If the PC does
   have an NVIDIA card, run *Repair or add model building* from the Start menu (Linux: `./setup.sh --gpu yes` in
   the program folder).
+- **Linux with an AMD card, builds fail:** run `.venv/bin/python tools/gpu.py` in the program folder. It checks that the
+  card computes correctly and says what is wrong.
 - **Linux: snapshots instead of live video:** the app window on Linux cannot play the printer's H.264 video, so the
   Scan page shows snapshots, 2 per second. For live video, open `http://127.0.0.1:8765` in Chrome or Brave while
   the app runs.

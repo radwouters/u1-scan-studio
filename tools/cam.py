@@ -73,9 +73,9 @@ def project_torch(par, P, clip=True):
     """project() on the GPU (2026-11-18, carve speed-up: 15M voxels took 4.1 s per frame with cv2.projectPoints).
     P: (N, 3) float32 torch tensor on any device. Same OpenCV model (k1, k2, p1, p2, k3) and the same clipping
     (uv = OFF behind the camera or beyond r_valid). Returns (uv (N, 2), depth (N,)) as torch tensors."""
-    import torch
+    import torch; from gpu import mm
     R = torch.tensor(rot(par["ypr"]), dtype=torch.float32, device=P.device); C = torch.tensor(np.asarray(par["pos"], float), dtype=torch.float32, device=P.device)
-    pc = (P - C) @ R.T; z = pc[:, 2]; zs = torch.where(z.abs() > 1e-9, z, torch.full_like(z, 1e-9))
+    pc = mm(P - C, R.T); z = pc[:, 2]; zs = torch.where(z.abs() > 1e-9, z, torch.full_like(z, 1e-9))
     x, y = pc[:, 0] / zs, pc[:, 1] / zs; k1, k2, p1, p2, k3 = (list(par["dist"]) + [0.0] * 5)[:5]
     r2 = x * x + y * y; rad = 1 + r2 * (k1 + r2 * (k2 + r2 * k3))
     xd = x * rad + 2 * p1 * x * y + p2 * (r2 + 2 * x * x); yd = y * rad + p1 * (r2 + 2 * y * y) + 2 * p2 * x * y
